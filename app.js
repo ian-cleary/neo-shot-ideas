@@ -24,15 +24,30 @@ var AIRSPACE_KEY="nsi_airspace";
 var AIRSPACE_MAX_AGE=14*24*3600*1000;
 var WHOS=["alan","ronnie","both"];
 var WHO_META={
-  alan:{sub:"Neo 2 projects for Alan",btn:"Give me another idea"},
+  alan:{sub:"Projects for Alan — pick your drone below",btn:"Give me another idea"},
   ronnie:{sub:"Ronnie's flying-skills ladder · original Neo · Alan spotting",btn:"Give me another mission"},
-  both:{sub:"Alan's Neo 2 project + Ronnie's mission on the original Neo",btn:"Give me another idea"}
+  both:{sub:"Alan's project + Ronnie's mission on the original Neo",btn:"Give me another idea"}
 };
 function loadWho(){
   try{var w=localStorage.getItem(WHO_KEY);if(WHOS.indexOf(w)>=0)return w;}catch(e){}
   return "alan";
 }
 function saveWho(w){try{localStorage.setItem(WHO_KEY,w);}catch(e){}}
+
+/* Alan has two drones now: the Neo 2 and the Lito X1. The choice is
+   remembered between launches and only affects Alan's project cards —
+   Ronnie always flies the original Neo. */
+var DRONE_KEY="nsi_drone";
+var ALAN_DRONES=["neo2","lito"];
+var DRONE_SUB={
+  neo2:"Obstacle sensing · 2-axis gimbal · the pocket one",
+  lito:"Obstacle sensing all round · 3-axis gimbal · 48-megapixel camera"
+};
+function loadDrone(){
+  try{var d=localStorage.getItem(DRONE_KEY);if(ALAN_DRONES.indexOf(d)>=0)return d;}catch(e){}
+  return "neo2";
+}
+function saveDrone(d){try{localStorage.setItem(DRONE_KEY,d);}catch(e){}}
 
 /* Classify one Overpass element into {airfield:bool, subjects:[], kindWord, name, distKm} */
 function tagElement(e,lat,lon){
@@ -92,10 +107,14 @@ function airspaceVerdict(vloc,air){
     updated:air.updated||null};
 }
 
-/* Pure: turn a deck entry + context into everything the main card needs (Alan's Neo 2). */
-function cardData(entry,ctx,who){
+/* Pure: turn a deck entry + context into everything the main card needs
+   (Alan's chosen drone: "neo2" or "lito", defaulting to "neo2"). */
+function cardData(entry,ctx,who,droneKey){
+  var dk=ALAN_DRONES.indexOf(droneKey)>=0?droneKey:"neo2";
+  var drone=E.DRONES[dk];
+  function fillDrone(t){return String(t).split("{drone}").join(drone.short);}
   var idea=entry.idea, poi=entry.poi||null;
-  var steps=idea.steps.map(function(s){return E.fillPlace(s,poi);});
+  var steps=idea.steps.map(function(s){return fillDrone(E.fillPlace(s,poi));});
   var includeRonnie=(who||"both")==="both";
   var ronnie=includeRonnie?E.pickRonnie(idea,ctx||{},ctx?ctx.seed:""):null;
   var air=null;
@@ -113,8 +132,8 @@ function cardData(entry,ctx,who){
     title:E.fillPlace(idea.title,poi),
     place:E.placeLabel(poi),
     steps:steps,
-    note:(idea.note2||idea.note),
-    droneChip:E.DRONES.neo2.chip,
+    note:fillDrone(E.fillPlace(dk==="lito"?(idea.noteLito||idea.note):(idea.note2||idea.note),poi)),
+    droneChip:drone.chip,
     ronnie:ronnie?{badge:ronnie.badge,title:ronnie.title,text:ronnie.text,id:ronnie.id,strand:ronnie.strand,level:ronnie.level,
       droneChip:E.DRONES.neo.chip}:null,
     air:air, airspace:airspace, ideaId:idea.id
@@ -149,7 +168,7 @@ function pickNext(deck,shownIds,startIdx,idOf){
 
 /* ---------- state + storage ---------- */
 var S={lat:null,lon:null,locality:null,deck:[],idx:-1,ladder:[],lidx:-1,pois:[],
-       airfield:null,airspace:null,noGeo:false,seed:"",storeKey:"",store:{ideaIds:[],ronnieIds:[],strands:[]},who:"alan"};
+       airfield:null,airspace:null,noGeo:false,seed:"",storeKey:"",store:{ideaIds:[],ronnieIds:[],strands:[]},who:"alan",drone:"neo2"};
 function storeKey(){return "nsi_"+E.dayKey();}
 function loadStore(){
   S.storeKey=storeKey();
@@ -170,12 +189,29 @@ function recordRonnie(r){
 /* ---------- rendering (DOM) ---------- */
 function renderWho(){
   var meta=WHO_META[S.who]||WHO_META.alan;
-  var btns=document.querySelectorAll(".who-btn");
+  var btns=document.querySelectorAll(".who-btn[data-who]");
   for(var i=0;i<btns.length;i++){
     btns[i].setAttribute("aria-pressed",btns[i].getAttribute("data-who")===S.who?"true":"false");
   }
   $("who-sub").textContent=meta.sub;
   var b=$("btn-another");if(b)b.textContent=meta.btn;
+  /* The drone choice is Alan's only — Ronnie always flies the original Neo. */
+  var db=$("drone-box");if(db)db.classList.toggle("hidden",S.who==="ronnie");
+}
+function renderDrone(){
+  var btns=document.querySelectorAll(".drone-btn");
+  for(var i=0;i<btns.length;i++){
+    btns[i].setAttribute("aria-pressed",btns[i].getAttribute("data-drone")===S.drone?"true":"false");
+  }
+  var ds=$("drone-sub");if(ds)ds.textContent=DRONE_SUB[S.drone]||"";
+}
+function setDrone(d){
+  if(ALAN_DRONES.indexOf(d)<0||d===S.drone)return;
+  S.drone=d;saveDrone(d);renderDrone();
+  if(!S.deck.length&&!S.ladder.length)return; // still loading
+  buildDecks(S.pois,S.seed);
+  S.idx=-1;
+  if(S.who!=="ronnie")showNext();
 }
 function setWho(w,skipAdvance){
   if(WHOS.indexOf(w)<0)return;
@@ -222,7 +258,7 @@ function renderAirspace(c){
   }else ab.classList.add("hidden");
 }
 function render(entry){
-  var c=cardData(entry,ctx(),S.who);
+  var c=cardData(entry,ctx(),S.who,S.drone);
   $("ladder-hero").classList.add("hidden");
   $("idea-card").classList.remove("hidden");
   $("idea-kind").textContent=c.kindLabel;
@@ -233,7 +269,7 @@ function render(entry){
   $("idea-note").innerHTML="<b>Why it works:</b> "+esc(c.note);
   var eyebrow={shot:'TODAY\u2019S <span class="amber">SHOT</span>',setting:'TODAY\u2019S <span class="amber">SETTING</span>',composition:'TODAY\u2019S <span class="amber">COMPOSITION</span>'}[c.kind]||'TODAY\u2019S <span class="amber">IDEA</span>';
   $("idea-eyebrow").innerHTML=eyebrow;
-  $("idea-kicker").textContent=S.who==="both"?"Today's flying project · Alan's Neo 2":"Today's flying project";
+  $("idea-kicker").textContent=S.who==="both"?("Today's flying project · Alan's "+E.DRONES[S.drone].short):"Today's flying project";
   $("idea-loc").textContent=locLine();
   renderAir(c);
   renderAirspace(c);
@@ -296,8 +332,8 @@ function setLoading(big,sub){
 }
 function buildDecks(pois,seed){
   S.pois=pois;
-  S.deck=E.buildDeck(pois,seed);
-  if(!S.deck.length)S.deck=E.buildDeck([],seed);
+  S.deck=E.buildDeck(pois,seed,S.drone);
+  if(!S.deck.length)S.deck=E.buildDeck([],seed,S.drone);
   var full=E.buildLadderDeck(seed,S.store.strands);
   S.ladder=full.filter(function(t){return S.store.ronnieIds.indexOf(t.id)<0;});
   if(!S.ladder.length)S.ladder=full; // all shown: allow repeats
@@ -387,7 +423,7 @@ function refreshAirspaceBanner(){
   if(S.who==="ronnie"){
     if(S.lidx>=0&&S.ladder.length)renderAirspace(ladderData(S.ladder[S.lidx],ctx()));
   }else{
-    if(S.idx>=0&&S.deck.length)renderAirspace(cardData(S.deck[S.idx],ctx(),S.who));
+    if(S.idx>=0&&S.deck.length)renderAirspace(cardData(S.deck[S.idx],ctx(),S.who,S.drone));
   }
 }
 function locate(){
@@ -408,11 +444,17 @@ function locate(){
 function wire(){
   loadStore();
   S.who=loadWho();
-  var btns=document.querySelectorAll(".who-btn");
+  S.drone=loadDrone();
+  var btns=document.querySelectorAll(".who-btn[data-who]");
   for(var i=0;i<btns.length;i++){
     (function(b){b.addEventListener("click",function(){setWho(b.getAttribute("data-who"),false);});})(btns[i]);
   }
+  var dbtns=document.querySelectorAll(".drone-btn");
+  for(var j=0;j<dbtns.length;j++){
+    (function(b){b.addEventListener("click",function(){setDrone(b.getAttribute("data-drone"));});})(dbtns[j]);
+  }
   renderWho();
+  renderDrone();
   var b=$("btn-another");if(b)b.addEventListener("click",showNextAny);
   var r=$("btn-relocate");if(r)r.addEventListener("click",function(){loadStore();locate();});
   locate();
