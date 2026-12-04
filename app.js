@@ -19,7 +19,7 @@ var WHO_KEY="nsi_who";
 /* Restricted airspace (FlySafe's restricted.json): fetched network-first at
    boot and on relocate, cached in localStorage for up to 14 days. A failed
    load with no fresh cache means "unavailable" — never "clear". */
-var AIRSPACE_URL="https://ian-cleary.github.io/can-i-fly-here/restricted.json";
+var AIRSPACE_URL="https://flysafe.hatchbinky.uk/restricted.json";
 var AIRSPACE_KEY="nsi_airspace";
 var AIRSPACE_MAX_AGE=14*24*3600*1000;
 var WHOS=["alan","ronnie","both"];
